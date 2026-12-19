@@ -107,6 +107,9 @@
         "title": "Jours de répétition",
         "choose": "Choisir les jours..."
       },
+      "month_picker": {
+        "title": "Mois d'activité"
+      },
       "entity_picker": {
         "title": "Choisir les entités",
         "choose": "Choisir...",
@@ -141,12 +144,16 @@
         "toggle_scheme_mode": "Vers mode schéma",
         "add_days_group": "Ajouter un planning différent pour d'autres jours",
         "remove_days_group": "Supprimer le planning de ces jours",
+        "months": "Mois",
+        "all_year": "Toute l'année",
+        "add_season": "Ajouter un planning différent pour d'autres mois",
+        "remove_season": "Supprimer le planning de ces mois",
         "validation_errors": {
           "overlapping_time": "Certaines plages horaires se chevauchent",
           "missing_target_entity": "Certaines actions n'ont pas d'entité sélectionnée",
           "missing_service_parameter": "Certaines actions ne sont pas totalement configurées",
           "missing_action": "Le planning n'a aucune action définie",
-          "overlapping_days": "Un même jour est utilisé dans plusieurs groupes de jours"
+          "overlapping_days": "Un même jour est utilisé dans plusieurs plannings pour les mêmes mois"
         }
       },
       "options": {

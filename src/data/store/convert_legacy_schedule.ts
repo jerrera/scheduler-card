@@ -53,6 +53,7 @@ export interface LegacySchedule {
   tags?: string[];
   start_date?: string;
   end_date?: string;
+  months?: number[] | null;
 }
 
 export interface LegacyScheduleConfig {
@@ -63,6 +64,7 @@ export interface LegacyScheduleConfig {
   tags: string[];
   start_date?: string;
   end_date?: string;
+  months?: number[] | null;
   schedule_id?: string;
 }
 
@@ -115,11 +117,12 @@ const parseWeekdays = (input: WeekdayType): TWeekday => {
 
 export const convertLegacySchedule = (input: LegacySchedule): ScheduleStorageEntry => {
   return <ScheduleStorageEntry>{
-    ...Object.fromEntries(Object.entries(input).filter(([key]) => !['slots', 'weekdays', ''].includes(key))),
+    ...Object.fromEntries(Object.entries(input).filter(([key]) => !['slots', 'weekdays', 'months', ''].includes(key))),
     entries: [
       {
         slots: input.timeslots.map(parseTimeslot),
         weekdays: input.weekdays.map(parseWeekdays),
+        ...(input.months && input.months.length ? { months: [...input.months] } : {}),
       },
     ],
   };
@@ -133,7 +136,7 @@ const computeUniqueActions = (actions: Action[]): Action[] => {
     const entityIds: string[] = [
       ...new Set(actions.map((e) => e.target?.entity_id).filter((e) => e !== undefined) as string[]),
     ];
-    let output: Action = { ...actions[0], target: { entity_id: entityIds.length ? entityIds : undefined } };
+    const output: Action = { ...actions[0], target: { entity_id: entityIds.length ? entityIds : undefined } };
     return [output];
   }
   return actions;

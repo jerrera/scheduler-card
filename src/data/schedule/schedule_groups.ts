@@ -1,4 +1,5 @@
 import { Schedule, ScheduleEntry, ScheduleGroupMember, ScheduleStorageEntry, TWeekday } from '../../types';
+import { monthsOverlap, sameMonths } from './months';
 
 /**
  * The scheduler backend stores a single set of weekdays per schedule.
@@ -14,8 +15,7 @@ export const stripGroupTags = (tags?: string[]) => (tags || []).filter((e) => !i
 
 export const groupTag = (groupId: string) => `${GROUP_TAG_PREFIX}${groupId}`;
 
-export const generateGroupId = () =>
-  Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 6);
+export const generateGroupId = () => Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 6);
 
 const computeGroupId = (schedule: Schedule) => {
   const tag = (schedule.tags || []).find(isGroupTag);
@@ -131,14 +131,18 @@ export const combinedWeekdays = (entries: ScheduleEntry[]): TWeekday[] => {
   return compressWeekdays(expandWeekdays(entries.map((e) => e.weekdays).flat()));
 };
 
-export const hasOverlappingWeekdays = (entries: ScheduleEntry[]) => {
-  const days = entries.map((e) => expandWeekdays(e.weekdays)).flat();
-  return new Set(days).size !== days.length;
+export const weekdaysOverlap = (a: ScheduleEntry, b: ScheduleEntry) => {
+  const daysB = expandWeekdays(b.weekdays);
+  return expandWeekdays(a.weekdays).some((e) => daysB.includes(e));
 };
 
+/** whether two entries would run on the same day (common weekday in a common month) */
+export const hasOverlappingWeekdays = (entries: ScheduleEntry[]) =>
+  entries.some((a, i) => entries.some((b, j) => j > i && weekdaysOverlap(a, b) && monthsOverlap(a.months, b.months)));
+
 /**
- * assign weekdays to the entry at `index` and remove these days from the other entries.
- * entries which have no days left are removed.
+ * assign weekdays to the entry at `index` and remove these days from the other entries
+ * of the same season (same months). entries which have no days left are removed.
  * returns the new list of entries and the new index of the updated entry.
  */
 export const assignWeekdays = (
@@ -147,8 +151,9 @@ export const assignWeekdays = (
   weekdays: TWeekday[]
 ): [ScheduleEntry[], number] => {
   const claimed = expandWeekdays(weekdays);
-  let output = entries.map((entry, i): ScheduleEntry | null => {
+  const output = entries.map((entry, i): ScheduleEntry | null => {
     if (i == index) return { ...entry, weekdays: weekdays };
+    if (!sameMonths(entry.months, entries[index].months)) return entry;
     const days = expandWeekdays(entry.weekdays);
     if (!days.some((e) => claimed.includes(e))) return entry;
     const remaining = days.filter((e) => !claimed.includes(e));

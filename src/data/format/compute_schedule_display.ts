@@ -8,6 +8,7 @@ import { capitalizeFirstLetter } from '../../lib/capitalize_first_letter';
 import { formatWeekdayDisplay } from '../days';
 import { computeEntityDisplay } from './compute_entity_display';
 import { combinedWeekdays } from '../schedule/schedule_groups';
+import { combinedMonths, formatMonthsLabel, hasMonths } from '../schedule/months';
 
 export const computeScheduleDisplay = (
   schedule: Schedule,
@@ -20,8 +21,11 @@ export const computeScheduleDisplay = (
       case DisplayItem.Action:
         const action = schedule.entries[0].slots[schedule.next_entries[0] || 0].actions[0];
         return capitalizeFirstLetter(formatActionDisplay(action, hass, customize));
-      case DisplayItem.Days:
-        return capitalizeFirstLetter(formatWeekdayDisplay(combinedWeekdays(schedule.entries), 'long', hass));
+      case DisplayItem.Days: {
+        const days = capitalizeFirstLetter(formatWeekdayDisplay(combinedWeekdays(schedule.entries), 'long', hass));
+        if (!hasMonths(schedule.entries) || !combinedMonths(schedule.entries).length) return days;
+        return `${days} (${formatMonthsLabel(combinedMonths(schedule.entries), '', hass)})`;
+      }
       case DisplayItem.Name:
         return capitalizeFirstLetter(schedule.name || '');
       case DisplayItem.AdditionalTasks:
@@ -77,7 +81,7 @@ export const computeScheduleDisplay = (
   };
 
   return [...[config].flat()].map((e) => {
-    let result = computeDisplay(e);
+    const result = computeDisplay(e);
     if (!result) return '';
     return result;
   });

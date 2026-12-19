@@ -2,6 +2,7 @@ import { isDefined } from '../../lib/is_defined';
 import { HomeAssistant } from '../../lib/types';
 import { Action, Schedule, ScheduleEntry, TConditionLogicType, TRepeatType, TWeekday, Timeslot } from '../../types';
 import { LegacyScheduleConfig, LegacyTimeslot, ServiceCall, WeekdayType } from './convert_legacy_schedule';
+import { normalizeMonths } from '../schedule/months';
 
 export const saveSchedule = (hass: HomeAssistant, schedule: Schedule): Promise<boolean> => {
   const config = exportSchedule(schedule);
@@ -36,6 +37,10 @@ export const exportSchedule = (schedule: Schedule) => {
     repeat_type: schedule.repeat_type,
     tags: schedule.tags || [],
   };
+  // only send months when they are used, so the card keeps working with a backend without month support
+  const months = schedule.entries[0].months;
+  if (months !== undefined)
+    output = { ...output, months: normalizeMonths(months).length ? normalizeMonths(months) : null };
   if (schedule.schedule_id) output = { ...output, schedule_id: schedule.schedule_id };
   return output;
 };
@@ -88,20 +93,20 @@ const parseAction = (input: Action): ServiceCall | ServiceCall[] => {
   };
 
   if (!input.target) {
-    let output: ServiceCall = {
+    const output: ServiceCall = {
       service: input.service,
       service_data: parseServiceData(input.service_data),
     };
     return output;
   } else if (!Array.isArray(input.target?.entity_id)) {
-    let output: ServiceCall = {
+    const output: ServiceCall = {
       service: input.service,
       service_data: parseServiceData(input.service_data),
       entity_id: input.target?.entity_id,
     };
     return output;
   } else {
-    let output = input?.target.entity_id.map((e): ServiceCall => ({
+    const output = input?.target.entity_id.map((e): ServiceCall => ({
       service: input.service,
       service_data: parseServiceData(input.service_data),
       entity_id: e,

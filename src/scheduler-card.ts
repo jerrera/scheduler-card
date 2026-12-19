@@ -31,6 +31,7 @@ import './dialogs/dialog-scheduler-editor';
 import './components/scheduler-item-row';
 import { entityIncludedByConfig } from './data/actions/entity_included_by_config';
 import { expandWeekdays, isGroupTag, mergeScheduleGroups, scheduleEntityIds } from './data/schedule/schedule_groups';
+import { normalizeMonths, seasonStart } from './data/schedule/months';
 
 @customElement('scheduler-card')
 export class SchedulerCard extends LitElement {
@@ -148,9 +149,9 @@ export class SchedulerCard extends LitElement {
   }
 
   render() {
-    let items: ScheduleStorageEntry[] = [...(this.schedules || [])];
-    let includedItems = items.filter((e) => isIncludedSchedule(e, this._config));
-    let excludedItems = items.filter((e) => !isIncludedSchedule(e, this._config));
+    const items: ScheduleStorageEntry[] = [...(this.schedules || [])];
+    const includedItems = items.filter((e) => isIncludedSchedule(e, this._config));
+    const excludedItems = items.filter((e) => !isIncludedSchedule(e, this._config));
 
     const isActive = (el: ScheduleStorageEntry) =>
       scheduleEntityIds(el).some((entityId) => ['on', 'triggered'].includes(this.hass!.states[entityId]?.state || ''));
@@ -369,14 +370,19 @@ export class SchedulerCard extends LitElement {
   private _handleEditClick(ev: Event, item: Schedule) {
     if (!this.schedules) return;
 
-    // link every entry to its backend schedule, order day groups by their first day
+    // link every entry to its backend schedule, order entries by season and then by their first day
     const weekdayOrder = expandWeekdays([TWeekday.Daily]);
     const firstDay = (weekdays: TWeekday[]) => {
       const days = expandWeekdays(weekdays);
       return days.length ? weekdayOrder.indexOf(days[0]) : 7;
     };
     const entries = item.group
-      ? [...item.entries].sort((a, b) => firstDay(a.weekdays) - firstDay(b.weekdays))
+      ? [...item.entries].sort(
+          (a, b) =>
+            seasonStart(a.months) - seasonStart(b.months) ||
+            normalizeMonths(a.months).join(',').localeCompare(normalizeMonths(b.months).join(',')) ||
+            firstDay(a.weekdays) - firstDay(b.weekdays)
+        )
       : item.entries.map((e) => ({ ...e, schedule_id: item.schedule_id }));
 
     const params: SchedulerDialogParams = {
@@ -394,7 +400,7 @@ export class SchedulerCard extends LitElement {
 
   private _addClick(_ev: Event) {
     const defaultTags = [this._config.tags || []].flat().filter((e) => !['none', 'disabled', 'enabled'].includes(e));
-    let clonedConfig: Schedule =
+    const clonedConfig: Schedule =
       this._config.default_editor == EditorMode.Scheme
         ? JSON.parse(JSON.stringify(defaultTimeSchemeConfig))
         : JSON.parse(JSON.stringify(defaultSingleTimerConfig));

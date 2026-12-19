@@ -1,6 +1,8 @@
 import {
   mdiCalendarPlus,
+  mdiCalendarPlusOutline,
   mdiCalendarRemove,
+  mdiCalendarRemoveOutline,
   mdiChevronLeft,
   mdiChevronRight,
   mdiDotsVertical,
@@ -14,13 +16,15 @@ import { Action, CardConfig, EditorMode, Schedule, ScheduleEntry, TWeekday, Time
 import { actionConfig } from '../data/actions/action_config';
 import { computeStartOfWeek, formatWeekdayDisplay } from '../data/days';
 import { computeDayDisplay } from '../data/format/compute_days_display';
-import { assignWeekdays, unusedWeekdays } from '../data/schedule/schedule_groups';
+import { assignWeekdays, unusedWeekdays, weekdaysOverlap } from '../data/schedule/schedule_groups';
+import { assignMonths, formatMonthsLabel, sameMonths, unusedMonths } from '../data/schedule/months';
 import { defaultSelectorValue } from '../data/selectors/default_selector_value';
 import { isSupportedSelector } from '../data/selectors/is_supported_selector';
 import { selectorConfig } from '../data/selectors/selector_config';
 import { NumberSelector, Selector } from '../lib/selector';
 import { DialogSelectActionParams } from './dialog-select-action';
 import { DialogSelectWeekdayParams } from './dialog-select-weekdays';
+import { DialogSelectMonthsParams } from './dialog-select-months';
 
 import { computeDomain } from '../lib/entity';
 import { computeTimestamp } from '../data/time/compute_timestamp';
@@ -45,6 +49,7 @@ import '../components/scheduler-timeslot-editor';
 import '../components/scheduler-time-picker';
 import '../components/scheduler-entity-picker';
 import '../dialogs/dialog-select-weekdays';
+import '../dialogs/dialog-select-months';
 import '../dialogs/dialog-select-action';
 import '../components/scheduler-collapsible-section';
 import '../components/scheduler-settings-row';
@@ -70,102 +75,172 @@ export class SchedulerMainPanel extends LitElement {
 
   render() {
     if (this.selectedEntry === null || this.selectedEntry >= this.schedule.entries.length) this.selectedEntry = 0;
-    const multipleEntries = this.schedule.entries.length > 1;
+    const entry = this.schedule.entries[this.selectedEntry];
+    const seasons = this._seasons();
+    const seasonEntries = this._seasonEntries(entry);
     return html`
-      ${multipleEntries ? this.renderDayTabs() : ''}
-      ${this.renderEntry(this.schedule.entries[this.selectedEntry], this.selectedEntry)}
-      ${this.renderSlot()}
+      ${seasons.length > 1 ? this.renderSeasonTabs(seasons) : ''}
+      ${seasonEntries.length > 1 ? this.renderDayTabs(seasonEntries) : ''}
+      ${this.renderEntry(this.schedule.entries[this.selectedEntry], this.selectedEntry)} ${this.renderSlot()}
     `;
   }
 
   renderEntry(entry: ScheduleEntry, num: number) {
     const multipleEntries = this.schedule.entries.length > 1;
+    const multipleSeasons = this._seasons().length > 1;
     return html`
-          <div class="editor-header">
-            <div class="weekdays">
-              <span class="weekdays-label">
-                ${localize('ui.panel.editor.repeated_days', this.hass)}:
-                ${formatWeekdayDisplay([...entry.weekdays], 'short', this.hass)}
-              </span>
-              <ha-icon-button
-                .path=${mdiPencil}
-                @click=${(ev: Event) => this._showWeekdayDialog(ev, num)}
-              ></ha-icon-button>
-              <ha-icon-button
-                .path=${mdiCalendarPlus}
-                .label=${localize('ui.panel.editor.add_days_group', this.hass)}
-                title=${localize('ui.panel.editor.add_days_group', this.hass)}
-                @click=${this._addEntry}
-              ></ha-icon-button>
-              ${multipleEntries
-          ? html`
-                    <ha-icon-button
-                      .path=${mdiCalendarRemove}
-                      .label=${localize('ui.panel.editor.remove_days_group', this.hass)}
-                      title=${localize('ui.panel.editor.remove_days_group', this.hass)}
-                      @click=${this._removeEntry}
-                    ></ha-icon-button>
-                  `
-          : ''}
-            </div>
-            <div class="weekdays-actions">
-              <ha-button appearance="plain" size="small" @click=${this.toggleViewMode}>
-                ${this.viewMode == EditorMode.Scheme
-          ? localize('ui.panel.editor.toggle_single_mode', this.hass)
-          : localize('ui.panel.editor.toggle_scheme_mode', this.hass)
-        }
-                <ha-icon slot="end" icon="mdi:swap-horizontal"></ha-icon>
-              </ha-button>
-            </div>
-          </div>
+      <div class="editor-header">
+        <div class="weekdays months">
+          <span class="weekdays-label">
+            ${localize('ui.panel.editor.months', this.hass)}:
+            ${formatMonthsLabel(entry.months, localize('ui.panel.editor.all_year', this.hass), this.hass)}
+          </span>
+          <ha-icon-button
+            .path=${mdiPencil}
+            .label=${localize('ui.dialog.month_picker.title', this.hass)}
+            @click=${(ev: Event) => this._showMonthsDialog(ev, num)}
+          ></ha-icon-button>
+          <ha-icon-button
+            .path=${mdiCalendarPlusOutline}
+            .label=${localize('ui.panel.editor.add_season', this.hass)}
+            title=${localize('ui.panel.editor.add_season', this.hass)}
+            @click=${this._addSeason}
+          ></ha-icon-button>
+          ${
+            multipleSeasons
+              ? html`
+                  <ha-icon-button
+                    .path=${mdiCalendarRemoveOutline}
+                    .label=${localize('ui.panel.editor.remove_season', this.hass)}
+                    title=${localize('ui.panel.editor.remove_season', this.hass)}
+                    @click=${this._removeSeason}
+                  ></ha-icon-button>
+                `
+              : ''
+          }
+        </div>
+      </div>
+      <div class="editor-header">
+        <div class="weekdays">
+          <span class="weekdays-label">
+            ${localize('ui.panel.editor.repeated_days', this.hass)}:
+            ${formatWeekdayDisplay([...entry.weekdays], 'short', this.hass)}
+          </span>
+          <ha-icon-button .path=${mdiPencil} @click=${(ev: Event) => this._showWeekdayDialog(ev, num)}></ha-icon-button>
+          <ha-icon-button
+            .path=${mdiCalendarPlus}
+            .label=${localize('ui.panel.editor.add_days_group', this.hass)}
+            title=${localize('ui.panel.editor.add_days_group', this.hass)}
+            @click=${this._addEntry}
+          ></ha-icon-button>
+          ${
+            multipleEntries
+              ? html`
+                  <ha-icon-button
+                    .path=${mdiCalendarRemove}
+                    .label=${localize('ui.panel.editor.remove_days_group', this.hass)}
+                    title=${localize('ui.panel.editor.remove_days_group', this.hass)}
+                    @click=${this._removeEntry}
+                  ></ha-icon-button>
+                `
+              : ''
+          }
+        </div>
+        <div class="weekdays-actions">
+          <ha-button appearance="plain" size="small" @click=${this.toggleViewMode}>
+            ${
+              this.viewMode == EditorMode.Scheme
+                ? localize('ui.panel.editor.toggle_single_mode', this.hass)
+                : localize('ui.panel.editor.toggle_scheme_mode', this.hass)
+            }
+            <ha-icon slot="end" icon="mdi:swap-horizontal"></ha-icon>
+          </ha-button>
+        </div>
+      </div>
 
-          ${this.viewMode == EditorMode.Scheme
+      ${
+        this.viewMode == EditorMode.Scheme
           ? html`
-                  <div class="editor-header">
-                    <div class="weekdays">${this.hass.localize('ui.dialogs.helper_settings.input_datetime.time')}:</div>
-                    ${this.renderActionButtons()}
-                  </div>
-                  <scheduler-timeslot-editor
-                    .hass=${this.hass}
-                    .config=${this.config}
-                    .schedule=${entry}
-                    .selectedSlot=${this.selectedSlot}
-                    @update=${(ev: CustomEvent) => this._handleUpdate(ev, num)}
-                    .large=${this.large}
-                  >
-                  </scheduler-timeslot-editor>
-                `
+              <div class="editor-header">
+                <div class="weekdays">${this.hass.localize('ui.dialogs.helper_settings.input_datetime.time')}:</div>
+                ${this.renderActionButtons()}
+              </div>
+              <scheduler-timeslot-editor
+                .hass=${this.hass}
+                .config=${this.config}
+                .schedule=${entry}
+                .selectedSlot=${this.selectedSlot}
+                @update=${(ev: CustomEvent) => this._handleUpdate(ev, num)}
+                .large=${this.large}
+              >
+              </scheduler-timeslot-editor>
+            `
           : html`
-                  ${this.hass.localize('ui.dialogs.helper_settings.input_datetime.time')}:
-                  <scheduler-time-picker
-                    .hass=${this.hass}
-                    .time=${this.schedule.entries[this.selectedEntry!].slots[this.selectedSlot!].start}
-                    @value-changed=${this._startTimeChanged}
-                    ?useAmPm=${useAmPm(this.hass.locale)}
-                    .stepSize=${this.config.time_step || DEFAULT_TIME_STEP}
-                    large
-                  >
-                  </scheduler-time-picker>
-                `
-        }
+              ${this.hass.localize('ui.dialogs.helper_settings.input_datetime.time')}:
+              <scheduler-time-picker
+                .hass=${this.hass}
+                .time=${this.schedule.entries[this.selectedEntry!].slots[this.selectedSlot!].start}
+                @value-changed=${this._startTimeChanged}
+                ?useAmPm=${useAmPm(this.hass.locale)}
+                .stepSize=${this.config.time_step || DEFAULT_TIME_STEP}
+                large
+              >
+              </scheduler-time-picker>
+            `
+      }
     `;
   }
 
-  renderDayTabs() {
+  /** distinct month sets (seasons), in order of appearance */
+  _seasons(): (number[] | undefined)[] {
+    const output: (number[] | undefined)[] = [];
+    this.schedule.entries.forEach((e) => {
+      if (!output.some((f) => sameMonths(f, e.months))) output.push(e.months);
+    });
+    return output;
+  }
+
+  /** indexes of the entries of the season that contains `entry` */
+  _seasonEntries(entry: ScheduleEntry): number[] {
+    return this.schedule.entries.map((e, i) => (sameMonths(e.months, entry.months) ? i : -1)).filter((i) => i >= 0);
+  }
+
+  renderSeasonTabs(seasons: (number[] | undefined)[]) {
+    const current = this.schedule.entries[this.selectedEntry!].months;
     return html`
       <div class="day-tabs" role="tablist">
-        ${this.schedule.entries.map(
-      (entry, i) => html`
+        ${seasons.map((months) => {
+          const selected = sameMonths(months, current);
+          return html`
+            <button
+              role="tab"
+              class="day-tab ${selected ? 'selected' : ''}"
+              aria-selected=${selected ? 'true' : 'false'}
+              @click=${() => this._selectEntry(this.schedule.entries.findIndex((e) => sameMonths(e.months, months)))}
+            >
+              ${formatMonthsLabel(months, localize('ui.panel.editor.all_year', this.hass), this.hass)}
+            </button>
+          `;
+        })}
+      </div>
+    `;
+  }
+
+  renderDayTabs(indexes: number[]) {
+    return html`
+      <div class="day-tabs" role="tablist">
+        ${indexes.map(
+          (i) => html`
             <button
               role="tab"
               class="day-tab ${i == this.selectedEntry ? 'selected' : ''}"
               aria-selected=${i == this.selectedEntry ? 'true' : 'false'}
               @click=${() => this._selectEntry(i)}
             >
-              ${this._formatDaysLabel(entry.weekdays)}
+              ${this._formatDaysLabel(this.schedule.entries[i].weekdays)}
             </button>
           `
-    )}
+        )}
       </div>
     `;
   }
@@ -186,7 +261,10 @@ export class SchedulerMainPanel extends LitElement {
       TWeekday.Saturday,
     ];
     const ordered = order.concat(order).slice(startOfWeek, startOfWeek + 7);
-    const nums = weekdays.map((e) => ordered.indexOf(e)).filter((e) => e >= 0).sort((a, b) => a - b);
+    const nums = weekdays
+      .map((e) => ordered.indexOf(e))
+      .filter((e) => e >= 0)
+      .sort((a, b) => a - b);
 
     const ranges: number[][] = [];
     nums.forEach((n) => {
@@ -211,13 +289,15 @@ export class SchedulerMainPanel extends LitElement {
 
   async _addEntry(ev: Event) {
     const current = this.schedule.entries[this.selectedEntry!];
-    const weekdays = await this._pickWeekdays(ev, unusedWeekdays(this.schedule.entries));
+    const season = this.schedule.entries.filter((e) => sameMonths(e.months, current.months));
+    const weekdays = await this._pickWeekdays(ev, unusedWeekdays(season));
     if (!weekdays) return;
 
     // start from a copy of the current day group, so only the differences need to be edited
     const newEntry: ScheduleEntry = {
       weekdays: weekdays,
       slots: JSON.parse(JSON.stringify(current.slots)),
+      ...(current.months !== undefined ? { months: [...current.months] } : {}),
     };
     const entries = [...this.schedule.entries, newEntry];
     const [newEntries, newIndex] = assignWeekdays(entries, entries.length - 1, weekdays);
@@ -233,6 +313,64 @@ export class SchedulerMainPanel extends LitElement {
     this.selectedEntry = null;
     this._selectEntry(Math.max(0, removed - 1));
     (ev.target as HTMLElement).blur();
+  }
+
+  async _addSeason(ev: Event) {
+    const current = this.schedule.entries[this.selectedEntry!];
+    const months = await this._pickMonths(ev, unusedMonths(this.schedule.entries));
+    if (months === null) return;
+
+    // start from a copy of the current planning, every day of the week
+    const newEntry: ScheduleEntry = {
+      weekdays: [TWeekday.Daily],
+      slots: JSON.parse(JSON.stringify(current.slots)),
+      months: months,
+    };
+    const entries = [...this.schedule.entries, newEntry];
+    // the chosen months are removed from the other seasons
+    const [newEntries, newIndex] = assignMonths(entries, entries.length - 1, months, weekdaysOverlap);
+    this.schedule = { ...this.schedule, entries: newEntries };
+    this.selectedEntry = null;
+    this._selectEntry(newIndex);
+  }
+
+  _removeSeason(ev: Event) {
+    const current = this.schedule.entries[this.selectedEntry!];
+    const entries = this.schedule.entries.filter((e) => !sameMonths(e.months, current.months));
+    if (!entries.length) return;
+    const removed = this.selectedEntry!;
+    this.schedule = { ...this.schedule, entries: entries };
+    this.selectedEntry = null;
+    this._selectEntry(Math.min(entries.length - 1, Math.max(0, removed - 1)));
+    (ev.target as HTMLElement).blur();
+  }
+
+  async _showMonthsDialog(ev: Event, entry: number) {
+    const res = await this._pickMonths(ev, this.schedule.entries[entry].months || []);
+    if (res === null) return;
+    // the months apply to the whole season and are removed from the other seasons
+    const [entries, newIndex] = assignMonths(this.schedule.entries, entry, res, weekdaysOverlap);
+    this.schedule = { ...this.schedule, entries: entries };
+    if (newIndex != this.selectedEntry) {
+      this.selectedEntry = null;
+      this._selectEntry(newIndex);
+    }
+  }
+
+  _pickMonths(ev: Event, months: number[]): Promise<number[] | null> {
+    return new Promise<number[] | null>((resolve) => {
+      const params: DialogSelectMonthsParams = {
+        months: [...months],
+        cancel: () => resolve(null),
+        confirm: (out) => resolve(out),
+      };
+
+      fireEvent(ev.target as HTMLElement, 'show-dialog', {
+        dialogTag: 'dialog-select-months',
+        dialogImport: () => import('./dialog-select-months'),
+        dialogParams: params,
+      });
+    });
   }
 
   _pickWeekdays(ev: Event, weekdays: TWeekday[]): Promise<TWeekday[] | null> {
@@ -272,18 +410,18 @@ export class SchedulerMainPanel extends LitElement {
         <ha-icon-button
           .path=${mdiChevronLeft}
           @click=${(ev: Event) => {
-        this._updateSelectedSlot(this.selectedSlot! - 1);
-        (ev.target as HTMLElement).blur();
-      }}
+            this._updateSelectedSlot(this.selectedSlot! - 1);
+            (ev.target as HTMLElement).blur();
+          }}
           ?disabled=${this.selectedSlot === null || this.selectedSlot < 1}
         >
         </ha-icon-button>
         <ha-icon-button
           .path=${mdiChevronRight}
           @click=${(ev: Event) => {
-        this._updateSelectedSlot(this.selectedSlot! + 1);
-        (ev.target as HTMLElement).blur();
-      }}
+            this._updateSelectedSlot(this.selectedSlot! + 1);
+            (ev.target as HTMLElement).blur();
+          }}
           ?disabled=${this.selectedSlot === null || this.selectedSlot > this.schedule.entries[this.selectedEntry].slots.length - 2}
         >
         </ha-icon-button>
@@ -311,8 +449,9 @@ export class SchedulerMainPanel extends LitElement {
     if (!endTime) endTime = slot.start;
 
     return html`
-      ${this.viewMode == EditorMode.Scheme
-        ? html` <div class="two-column">
+      ${
+        this.viewMode == EditorMode.Scheme
+          ? html` <div class="two-column">
               <div class="column">
                 <scheduler-time-picker
                   .hass=${this.hass}
@@ -336,7 +475,7 @@ export class SchedulerMainPanel extends LitElement {
                 </scheduler-time-picker>
               </div>
             </div>`
-        : ''
+          : ''
       }
       ${localize('ui.panel.editor.action', this.hass)}: ${this._renderActionConfig()}
     `;
@@ -394,8 +533,8 @@ export class SchedulerMainPanel extends LitElement {
           slot="contextMenu"
           @wa-select=${this._actionItemOptionsClick}
           @wa-after-hide=${(ev: Event) => {
-        ((ev.target as HTMLElement).firstElementChild as HTMLElement).blur();
-      }}
+            ((ev.target as HTMLElement).firstElementChild as HTMLElement).blur();
+          }}
           placement="bottom-end"
         >
           <ha-icon-button slot="trigger" .path=${mdiDotsVertical}> </ha-icon-button>
@@ -410,8 +549,9 @@ export class SchedulerMainPanel extends LitElement {
         </ha-dropdown>
 
         <div slot="content">
-          ${config.target
-        ? html`
+          ${
+            config.target
+              ? html`
                   <scheduler-settings-row>
                     <span slot="heading">${hassLocalize('ui.components.entity.entity-picker.entity', this.hass)}</span>
                     <scheduler-entity-picker
@@ -427,24 +567,25 @@ export class SchedulerMainPanel extends LitElement {
                     </scheduler-entity-picker>
                   </scheduler-settings-row>
                 `
-        : ''
-      }
+              : ''
+          }
           ${fields.map((field) => {
-        const selector = selectorConfig(
-          action.service,
-          action.target?.entity_id,
-          field,
-          this.hass!,
-          this.config.customize
-        );
-        if (selector === null) return '';
-        const optional: boolean | undefined =
-          config.fields![field].optional || ((selector as NumberSelector).number || {}).optional;
-        const checked = optional ? Object.keys(action.service_data).includes(field) : true;
-        return html`
+            const selector = selectorConfig(
+              action.service,
+              action.target?.entity_id,
+              field,
+              this.hass!,
+              this.config.customize
+            );
+            if (selector === null) return '';
+            const optional: boolean | undefined =
+              config.fields![field].optional || ((selector as NumberSelector).number || {}).optional;
+            const checked = optional ? Object.keys(action.service_data).includes(field) : true;
+            return html`
               <scheduler-settings-row ?showPrefix=${optional}>
-                ${optional
-            ? html`
+                ${
+                  optional
+                    ? html`
                         <ha-checkbox
                           slot="prefix"
                           ?checked=${checked}
@@ -452,8 +593,8 @@ export class SchedulerMainPanel extends LitElement {
                         >
                         </ha-checkbox>
                       `
-            : ''
-          }
+                    : ''
+                }
                 <span slot="heading"> ${formatFieldDisplay(action, field, this.hass, this.config.customize)} </span>
                 <scheduler-combo-selector
                   .hass=${this.hass}
@@ -465,7 +606,7 @@ export class SchedulerMainPanel extends LitElement {
                 </scheduler-combo-selector>
               </scheduler-settings-row>
             `;
-      })}
+          })}
         </div>
       </scheduler-collapsible-section>
     `;
@@ -478,18 +619,18 @@ export class SchedulerMainPanel extends LitElement {
     const action: Action =
       value !== undefined
         ? {
-          ...slot.actions[0],
-          service_data: {
-            ...slot.actions[0].service_data,
-            [field]: value,
-          },
-        }
+            ...slot.actions[0],
+            service_data: {
+              ...slot.actions[0].service_data,
+              [field]: value,
+            },
+          }
         : {
-          ...slot.actions[0],
-          service_data: Object.fromEntries(
-            Object.entries(slot.actions[0].service_data).filter(([key]) => key != field)
-          ),
-        };
+            ...slot.actions[0],
+            service_data: Object.fromEntries(
+              Object.entries(slot.actions[0].service_data).filter(([key]) => key != field)
+            ),
+          };
     this._updateSlot({ actions: [action] });
   }
 

@@ -66,6 +66,8 @@ export interface ScheduleGroup {
 export interface ScheduleEntry {
   slots: Timeslot[];
   weekdays: TWeekday[];
+  /** months of the year (1-12) in which the entry runs, empty or missing: all year */
+  months?: number[];
   /** backend schedule that stores this entry (if already saved) */
   schedule_id?: string;
 }
