@@ -13,6 +13,7 @@ import { fireEvent } from '../lib/fire_event';
 import { hassLocalize } from '../localize/hassLocalize';
 import { roundFloat } from '../lib/round_float';
 import { isDefined } from '../lib/is_defined';
+import { mdiMinus, mdiPlus } from '@mdi/js';
 
 import './scheduler-chip-set';
 
@@ -32,6 +33,8 @@ export class SchedulerComboSelector extends LitElement {
 
   @property() public value?: string | number | string[];
   @property({ type: Boolean }) public disabled: boolean = false;
+
+  @state() private _dragValue?: number;
 
   protected render(): TemplateResult {
     if ((this.config as SelectSelector).select) {
@@ -165,17 +168,33 @@ export class SchedulerComboSelector extends LitElement {
       if (typeof config?.step === 'number') value = Math.round(Number(value) / config.step) * config.step;
       if (isDefined(value)) value = roundFloat(Number(value));
 
-      const sliderValueChanged = (ev: Event) => {
-        let value = Number((ev.target as HTMLInputElement).value);
-
+      const commitSliderValue = (displayValue: number) => {
+        let value = displayValue;
         if (typeof config.scale_factor == 'number') value = value * config.scale_factor;
-
         if (typeof config?.step === 'number') value = Math.round(value / config.step) * config.step;
         value = roundFloat(value);
-
         this._valueChanged(new CustomEvent('value-changed', { detail: { value: value } }));
-        ev.stopPropagation();
       };
+
+      const sliderValueChanged = (ev: Event) => {
+        ev.stopPropagation();
+        this._dragValue = undefined;
+        commitSliderValue(Number((ev.target as HTMLInputElement).value));
+      };
+
+      const sliderValueInput = (ev: Event) => {
+        ev.stopPropagation();
+        this._dragValue = roundFloat(Number((ev.target as HTMLInputElement).value));
+      };
+
+      const stepSize = Number(config.step) || 1;
+      const stepValue = (direction: 1 | -1) => {
+        let next = roundFloat(Number(value) + direction * stepSize);
+        next = Math.min(Math.max(next, Number(config.min)), Number(config.max));
+        commitSliderValue(next);
+      };
+
+      const displayValue = isDefined(this._dragValue) ? this._dragValue : value;
 
       const boxValueChanged = (ev: InputEvent) => {
         ev.stopPropagation();
@@ -225,10 +244,27 @@ export class SchedulerComboSelector extends LitElement {
                     .max=${config.max}
                     .step=${config.step || 1}
                     .value=${value}
+                    @input=${sliderValueInput}
                     @change=${sliderValueChanged}
                     ?disabled=${this.disabled}
                   ></ha-slider>
-                  <span class="value">${value} ${config.unit || ''}</span>
+                  <div class="stepper">
+                    <ha-icon-button
+                      .path=${mdiMinus}
+                      .label=${'-'}
+                      @click=${() => stepValue(-1)}
+                      ?disabled=${this.disabled || Number(value) <= Number(config.min)}
+                    ></ha-icon-button>
+                    <span class="value ${isDefined(this._dragValue) ? 'dragging' : ''}"
+                      >${displayValue}${config.unit ? html`&nbsp;${config.unit}` : ''}</span
+                    >
+                    <ha-icon-button
+                      .path=${mdiPlus}
+                      .label=${'+'}
+                      @click=${() => stepValue(1)}
+                      ?disabled=${this.disabled || Number(value) >= Number(config.max)}
+                    ></ha-icon-button>
+                  </div>
                 `
           }
         </div>
@@ -291,21 +327,43 @@ export class SchedulerComboSelector extends LitElement {
     div.slider-wrapper {
       display: flex;
       flex-direction: row;
+      flex-wrap: wrap;
       width: 100%;
       align-items: center;
+      justify-content: flex-end;
       gap: 4px;
     }
     div.slider-wrapper > * {
       display: flex;
     }
     div.slider-wrapper ha-slider {
-      flex: 1;
+      flex: 1 1 180px;
+      min-width: 0;
     }
-    div.slider-wrapper span {
+    div.stepper {
+      flex: 0 0 auto;
+      align-items: center;
+    }
+    div.stepper ha-icon-button {
+      --mdc-icon-button-size: 44px;
+      --ha-icon-button-size: 44px;
+      color: var(--primary-color);
+    }
+    div.stepper ha-icon-button[disabled] {
+      color: var(--disabled-text-color);
+    }
+    div.stepper span.value {
       justify-content: center;
       align-self: center;
-      min-width: 45px;
-      text-align: end;
+      min-width: 64px;
+      text-align: center;
+      font-size: 1.15em;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    div.stepper span.value.dragging {
+      color: var(--primary-color);
     }
     div.slider-wrapper ha-input {
       --ha-input-input-width: 100px;
