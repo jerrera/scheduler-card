@@ -139,11 +139,14 @@
         "select_timeslot": "Select a timeslot",
         "toggle_single_mode": "To single mode",
         "toggle_scheme_mode": "To scheme mode",
+        "add_days_group": "Add a different schedule for other days",
+        "remove_days_group": "Remove the schedule for these days",
         "validation_errors": {
           "overlapping_time": "Schedule has overlapping timeslots",
           "missing_target_entity": "One or more actions are missing a target entity",
           "missing_service_parameter": "One or more actions are missing a required setting",
-          "missing_action": "Schedule has no actions"
+          "missing_action": "Schedule has no actions",
+          "overlapping_days": "The same day is used in more than one day group"
         }
       },
       "options": {

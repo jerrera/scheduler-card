@@ -48,12 +48,26 @@ export interface Schedule {
   name?: string;
   tags?: string[];
   enabled: boolean;
+  /** set when this schedule combines several backend schedules (one per day group) */
+  group?: ScheduleGroup;
 }
 export type ScheduleStorageEntry = Schedule & { entity_id: string; schedule_id: string };
+
+export interface ScheduleGroupMember {
+  schedule_id: string;
+  entity_id: string;
+}
+
+export interface ScheduleGroup {
+  id: string;
+  members: ScheduleGroupMember[];
+}
 
 export interface ScheduleEntry {
   slots: Timeslot[];
   weekdays: TWeekday[];
+  /** backend schedule that stores this entry (if already saved) */
+  schedule_id?: string;
 }
 
 export interface Action {

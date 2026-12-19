@@ -1,4 +1,6 @@
 import {
+  mdiCalendarPlus,
+  mdiCalendarRemove,
   mdiChevronLeft,
   mdiChevronRight,
   mdiDotsVertical,
@@ -10,7 +12,9 @@ import { CSSResultGroup, LitElement, PropertyValues, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators';
 import { Action, CardConfig, EditorMode, Schedule, ScheduleEntry, TWeekday, Time, Timeslot } from '../types';
 import { actionConfig } from '../data/actions/action_config';
-import { formatWeekdayDisplay } from '../data/days';
+import { computeStartOfWeek, formatWeekdayDisplay } from '../data/days';
+import { computeDayDisplay } from '../data/format/compute_days_display';
+import { assignWeekdays, unusedWeekdays } from '../data/schedule/schedule_groups';
 import { defaultSelectorValue } from '../data/selectors/default_selector_value';
 import { isSupportedSelector } from '../data/selectors/is_supported_selector';
 import { selectorConfig } from '../data/selectors/selector_config';
@@ -55,7 +59,7 @@ export class SchedulerMainPanel extends LitElement {
   @property({ type: Boolean }) large = false;
 
   @state() schedule!: Schedule;
-  @state() selectedEntry: number | null = 0;
+  @property({ attribute: false }) selectedEntry: number | null = 0;
 
   shouldUpdate(changedProps: PropertyValues): boolean {
     if (changedProps.get('schedule')) {
@@ -65,19 +69,44 @@ export class SchedulerMainPanel extends LitElement {
   }
 
   render() {
+    if (this.selectedEntry === null || this.selectedEntry >= this.schedule.entries.length) this.selectedEntry = 0;
+    const multipleEntries = this.schedule.entries.length > 1;
     return html`
-      ${this.schedule.entries.map(
-      (entry, num) => html`
+      ${multipleEntries ? this.renderDayTabs() : ''}
+      ${this.renderEntry(this.schedule.entries[this.selectedEntry], this.selectedEntry)}
+      ${this.renderSlot()}
+    `;
+  }
+
+  renderEntry(entry: ScheduleEntry, num: number) {
+    const multipleEntries = this.schedule.entries.length > 1;
+    return html`
           <div class="editor-header">
             <div class="weekdays">
-              <span>
+              <span class="weekdays-label">
                 ${localize('ui.panel.editor.repeated_days', this.hass)}:
-                ${formatWeekdayDisplay(entry.weekdays, 'short', this.hass)}
+                ${formatWeekdayDisplay([...entry.weekdays], 'short', this.hass)}
               </span>
               <ha-icon-button
                 .path=${mdiPencil}
                 @click=${(ev: Event) => this._showWeekdayDialog(ev, num)}
               ></ha-icon-button>
+              <ha-icon-button
+                .path=${mdiCalendarPlus}
+                .label=${localize('ui.panel.editor.add_days_group', this.hass)}
+                title=${localize('ui.panel.editor.add_days_group', this.hass)}
+                @click=${this._addEntry}
+              ></ha-icon-button>
+              ${multipleEntries
+          ? html`
+                    <ha-icon-button
+                      .path=${mdiCalendarRemove}
+                      .label=${localize('ui.panel.editor.remove_days_group', this.hass)}
+                      title=${localize('ui.panel.editor.remove_days_group', this.hass)}
+                      @click=${this._removeEntry}
+                    ></ha-icon-button>
+                  `
+          : ''}
             </div>
             <div class="weekdays-actions">
               <ha-button appearance="plain" size="small" @click=${this.toggleViewMode}>
@@ -119,10 +148,107 @@ export class SchedulerMainPanel extends LitElement {
                   </scheduler-time-picker>
                 `
         }
-        `
-    )}
-      ${this.renderSlot()}
     `;
+  }
+
+  renderDayTabs() {
+    return html`
+      <div class="day-tabs" role="tablist">
+        ${this.schedule.entries.map(
+      (entry, i) => html`
+            <button
+              role="tab"
+              class="day-tab ${i == this.selectedEntry ? 'selected' : ''}"
+              aria-selected=${i == this.selectedEntry ? 'true' : 'false'}
+              @click=${() => this._selectEntry(i)}
+            >
+              ${this._formatDaysLabel(entry.weekdays)}
+            </button>
+          `
+    )}
+      </div>
+    `;
+  }
+
+  /** compact label of a day group, e.g. "Mon – Fri" or "Sat, Sun" */
+  _formatDaysLabel(weekdays: TWeekday[]) {
+    const special = weekdays.filter((e) => [TWeekday.Daily, TWeekday.Workday, TWeekday.Weekend].includes(e));
+    if (special.length) return capitalizeFirstLetter(computeDayDisplay(special[0], 'long', this.hass));
+
+    const startOfWeek = computeStartOfWeek(this.hass);
+    const order = [
+      TWeekday.Sunday,
+      TWeekday.Monday,
+      TWeekday.Tuesday,
+      TWeekday.Wednesday,
+      TWeekday.Thursday,
+      TWeekday.Friday,
+      TWeekday.Saturday,
+    ];
+    const ordered = order.concat(order).slice(startOfWeek, startOfWeek + 7);
+    const nums = weekdays.map((e) => ordered.indexOf(e)).filter((e) => e >= 0).sort((a, b) => a - b);
+
+    const ranges: number[][] = [];
+    nums.forEach((n) => {
+      const last = ranges[ranges.length - 1];
+      if (last && n == last[last.length - 1] + 1) last.push(n);
+      else ranges.push([n]);
+    });
+    const dayName = (n: number) => capitalizeFirstLetter(computeDayDisplay(ordered[n], 'short', this.hass));
+    return ranges
+      .map((r) => (r.length >= 3 ? `${dayName(r[0])} – ${dayName(r[r.length - 1])}` : r.map(dayName).join(', ')))
+      .join(', ');
+  }
+
+  _selectEntry(entry: number) {
+    if (entry == this.selectedEntry) return;
+    this.selectedEntry = entry;
+    const slots = this.schedule.entries[entry].slots;
+    const slotIdx = slots.findIndex((e) => e.actions.length);
+    const selectedSlot = slotIdx >= 0 ? slotIdx : this.viewMode == EditorMode.Single ? 0 : null;
+    this.dispatchEvent(new CustomEvent('change', { detail: { selectedEntry: entry, selectedSlot: selectedSlot } }));
+  }
+
+  async _addEntry(ev: Event) {
+    const current = this.schedule.entries[this.selectedEntry!];
+    const weekdays = await this._pickWeekdays(ev, unusedWeekdays(this.schedule.entries));
+    if (!weekdays) return;
+
+    // start from a copy of the current day group, so only the differences need to be edited
+    const newEntry: ScheduleEntry = {
+      weekdays: weekdays,
+      slots: JSON.parse(JSON.stringify(current.slots)),
+    };
+    const entries = [...this.schedule.entries, newEntry];
+    const [newEntries, newIndex] = assignWeekdays(entries, entries.length - 1, weekdays);
+    this.schedule = { ...this.schedule, entries: newEntries };
+    this.selectedEntry = null;
+    this._selectEntry(newIndex);
+  }
+
+  _removeEntry(ev: Event) {
+    if (this.schedule.entries.length < 2) return;
+    const removed = this.selectedEntry!;
+    this.schedule = { ...this.schedule, entries: this.schedule.entries.filter((_e, i) => i != removed) };
+    this.selectedEntry = null;
+    this._selectEntry(Math.max(0, removed - 1));
+    (ev.target as HTMLElement).blur();
+  }
+
+  _pickWeekdays(ev: Event, weekdays: TWeekday[]): Promise<TWeekday[] | null> {
+    return new Promise<TWeekday[] | null>((resolve) => {
+      const params: DialogSelectWeekdayParams = {
+        weekdays: [...weekdays],
+        cancel: () => resolve(null),
+        confirm: (out) => resolve(out),
+      };
+
+      fireEvent(ev.target as HTMLElement, 'show-dialog', {
+        dialogTag: 'dialog-select-weekdays',
+        dialogImport: () => import('./dialog-select-weekdays'),
+        dialogParams: params,
+      });
+    });
   }
 
   toggleViewMode() {
@@ -432,23 +558,15 @@ export class SchedulerMainPanel extends LitElement {
   }
 
   async _showWeekdayDialog(ev: Event, entry: number) {
-    this.selectedEntry = entry;
-    await new Promise<TWeekday[] | null>((resolve) => {
-      const params: DialogSelectWeekdayParams = {
-        weekdays: [...this.schedule.entries[entry].weekdays],
-        cancel: () => resolve(null),
-        confirm: (out) => resolve(out),
-      };
-
-      fireEvent(ev.target as HTMLElement, 'show-dialog', {
-        dialogTag: 'dialog-select-weekdays',
-        dialogImport: () => import('./dialog-select-weekdays'),
-        dialogParams: params,
-      });
-    }).then((res: TWeekday[] | null) => {
-      if (!res) return;
-      this._updateEntry({ weekdays: res });
-    });
+    const res = await this._pickWeekdays(ev, this.schedule.entries[entry].weekdays);
+    if (!res) return;
+    // days that are assigned to this group are removed from the other day groups
+    const [entries, newIndex] = assignWeekdays(this.schedule.entries, entry, res);
+    this.schedule = { ...this.schedule, entries: entries };
+    if (newIndex != this.selectedEntry) {
+      this.selectedEntry = null;
+      this._selectEntry(newIndex);
+    }
   }
 
   async _showActionDialog(ev: Event) {
@@ -572,6 +690,41 @@ export class SchedulerMainPanel extends LitElement {
         flex: 1;
         align-items: center;
         white-space: nowrap;
+        min-width: 0;
+      }
+      .weekdays-label {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      div.day-tabs {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        padding: 2px 0px 8px 0px;
+        scrollbar-width: thin;
+      }
+      button.day-tab {
+        flex: 0 0 auto;
+        min-height: 36px;
+        padding: 0px 14px;
+        border-radius: 18px;
+        border: 1px solid var(--divider-color);
+        background: none;
+        color: var(--primary-text-color);
+        font: inherit;
+        font-size: 0.875rem;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      button.day-tab.selected {
+        background: rgba(var(--rgb-primary-color), 0.2);
+        border-color: var(--primary-color);
+        color: var(--primary-color);
+        font-weight: 500;
+      }
+      button.day-tab:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 1px;
       }
       .weekdays-actions {
         display: flex;

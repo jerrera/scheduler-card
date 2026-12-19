@@ -7,6 +7,7 @@ import { computeScheduleDisplay } from '../data/format/compute_schedule_display'
 import { unsafeHTML } from 'lit/directives/unsafe-html';
 import { computeEntityIcon } from '../data/format/compute_entity_icon';
 import { computeDomain } from '../lib/entity';
+import { scheduleEntityIds } from '../data/schedule/schedule_groups';
 
 import './scheduler-relative-time';
 import { DEFAULT_PRIMARY_INFO_DISPLAY, DEFAULT_SECONDARY_INFO_DISPLAY } from '../const';
@@ -22,7 +23,13 @@ export class SchedulerItemRow extends LitElement {
     try {
       const stateObj = this.hass.states[this.schedule.entity_id!];
       if (!stateObj) return html``;
-      const disabled = ['off', 'completed'].includes(stateObj.state);
+      // a group of schedules is active as soon as one of its members is active
+      const memberStates = scheduleEntityIds(this.schedule)
+        .map((e) => this.hass.states[e]?.state)
+        .filter((e) => e !== undefined);
+      const isActive = memberStates.some((e) => ['on', 'triggered'].includes(e));
+      const isCompleted = memberStates.every((e) => e == 'completed');
+      const disabled = !isActive;
       const nextAction = this.schedule.entries[0].slots[this.schedule.next_entries[0] || 0].actions[0];
 
       let icon = computeActionIcon(nextAction, this.config.customize);
@@ -52,8 +59,8 @@ export class SchedulerItemRow extends LitElement {
           ${
             this.config.show_toggle_switches !== false
               ? html`<ha-switch
-                  ?checked=${['on', 'triggered'].includes(stateObj.state || '')}
-                  ?disabled=${stateObj.state == 'completed'}
+                  ?checked=${isActive}
+                  ?disabled=${isCompleted}
                   @change=${this._toggleEnableDisable}
                 ></ha-switch>`
               : ''
@@ -105,7 +112,7 @@ export class SchedulerItemRow extends LitElement {
 
   private _toggleEnableDisable(ev: Event) {
     const checked = (ev.target as HTMLInputElement).checked;
-    this.hass.callService('switch', checked ? 'turn_on' : 'turn_off', { entity_id: this.schedule.entity_id });
+    this.hass.callService('switch', checked ? 'turn_on' : 'turn_off', { entity_id: scheduleEntityIds(this.schedule) });
   }
 
   static get styles(): CSSResultGroup {

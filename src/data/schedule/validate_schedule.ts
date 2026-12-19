@@ -6,12 +6,14 @@ import { actionConfig } from '../actions/action_config';
 import { isSupportedSelector } from '../selectors/is_supported_selector';
 import { selectorConfig } from '../selectors/selector_config';
 import { computeTimestamp } from '../time/compute_timestamp';
+import { hasOverlappingWeekdays } from './schedule_groups';
 
 export enum ValidationError {
   OverlappingTime = 'overlapping_time',
   MissingTargetEntity = 'missing_target_entity',
   MissingServiceParameter = 'missing_service_parameter',
   MissingAction = 'missing_action',
+  OverlappingDays = 'overlapping_days',
 }
 
 const validateTimebar = (slots: Timeslot[], hass: HomeAssistant) => {
@@ -65,11 +67,15 @@ export const validateSchedule = (
     ...(<ValidationError[]>schedule.entries.map((e) => validateTimebar(e.slots, hass)).filter((e) => e !== null)),
   ];
 
+  if (hasOverlappingWeekdays(schedule.entries)) errors = [...errors, ValidationError.OverlappingDays];
+
   let actions = schedule.entries
     .map((e) => e.slots.map((f) => f.actions))
     .flat()
     .flat();
-  if (!actions.length) errors = [...errors, ValidationError.MissingAction];
+  // every day group is stored as a separate schedule, so each of them needs an action
+  if (!actions.length || schedule.entries.some((e) => !e.slots.some((f) => f.actions.length)))
+    errors = [...errors, ValidationError.MissingAction];
   errors = [
     ...errors,
     ...(<ValidationError[]>actions.map((e) => validateAction(e, hass, customize)).filter((e) => e !== null)),

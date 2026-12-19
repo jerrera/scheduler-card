@@ -18,6 +18,8 @@ import { parseTimeBar } from '../data/time/parse_time_bar';
 import { hassLocalize } from '../localize/hassLocalize';
 import { convertSchemeToSingle } from '../data/schedule/convert_scheme_to_single';
 import { isDefined } from '../lib/is_defined';
+import { deleteScheduleGroup, requiresGroupSave, saveScheduleGroup } from '../data/store/save_schedule_group';
+import { scheduleMembers } from '../data/schedule/schedule_groups';
 
 import './scheduler-main-panel';
 import './scheduler-options-panel';
@@ -62,6 +64,7 @@ export class DialogSchedulerEditor extends LitElement {
   public async showDialog(params: any): Promise<void> {
     this._params = params;
     this.schedule = params.schedule;
+    this.selectedEntry = 0;
     this._panel = 'main';
     this.large = false;
 
@@ -145,6 +148,7 @@ export class DialogSchedulerEditor extends LitElement {
                     @setViewMode=${this._setViewMode}
                     .viewMode=${this._viewMode}
                     .selectedSlot=${this.selectedSlot}
+                    .selectedEntry=${this.selectedEntry}
                   >
                   </scheduler-main-panel>
                 `
@@ -186,6 +190,9 @@ export class DialogSchedulerEditor extends LitElement {
     if (changedProps.includes('selectedSlot')) {
       this.selectedSlot = ev.detail.selectedSlot;
     }
+    if (changedProps.includes('selectedEntry')) {
+      this.selectedEntry = ev.detail.selectedEntry;
+    }
   }
 
   private async _handleSaveClick(ev: Event) {
@@ -206,38 +213,39 @@ export class DialogSchedulerEditor extends LitElement {
           dialogParams: params,
         });
       });
+    } else if (requiresGroupSave(this.schedule)) {
+      // one backend schedule per day group
+      const disabledMembers = scheduleMembers(this.schedule).filter(
+        (member) =>
+          this.hass.states[member.entity_id]?.state == 'off' &&
+          this.schedule.entries.some((entry) => entry.schedule_id == member.schedule_id)
+      );
+      if (disabledMembers.length && (await this._askEnableSchedule(ev))) {
+        this.hass!.callService('switch', 'turn_on', { entity_id: disabledMembers.map((e) => e.entity_id) });
+      }
+
+      saveScheduleGroup(this.hass, this.schedule)
+        .catch((e) => handleWebsocketError(e, this, this.hass))
+        .then(() => {
+          this.closeDialog();
+        });
     } else if (this.schedule.schedule_id) {
-      const oldSchedule = parseTimeBar(await fetchScheduleItem(this.hass, this.schedule.schedule_id!), this.hass);
+      const schedule: Schedule = {
+        ...this.schedule,
+        entries: this.schedule.entries.map(({ schedule_id: _id, ...entry }) => entry),
+      };
+      const oldSchedule = parseTimeBar(await fetchScheduleItem(this.hass, schedule.schedule_id!), this.hass);
       //do not save if there are no changes made
-      if (deepCompare(this.schedule, oldSchedule)) {
+      if (deepCompare(schedule, oldSchedule)) {
         this.closeDialog();
         return;
       }
 
-      if (!oldSchedule.enabled) {
-        const result = await new Promise((resolve) => {
-          const params: GenericDialogParams = {
-            title: localize('ui.dialog.enable_schedule.title', this.hass),
-            description: localize('ui.dialog.enable_schedule.description', this.hass),
-            primaryButtonLabel: hassLocalize('ui.common.yes', this.hass),
-            secondaryButtonLabel: hassLocalize('ui.common.no', this.hass),
-            cancel: () => {
-              resolve(false);
-            },
-            confirm: () => {
-              resolve(true);
-            },
-          };
-          fireEvent(ev.target as HTMLElement, 'show-dialog', {
-            dialogTag: 'scheduler-generic-dialog',
-            dialogImport: () => import('./generic-dialog'),
-            dialogParams: params,
-          });
-        });
-        if (result) this.hass!.callService('switch', 'turn_on', { entity_id: oldSchedule.entity_id });
+      if (!oldSchedule.enabled && (await this._askEnableSchedule(ev))) {
+        this.hass!.callService('switch', 'turn_on', { entity_id: oldSchedule.entity_id });
       }
 
-      updateSchedule(this.hass, this.schedule as Schedule & { schedule_id: string })
+      updateSchedule(this.hass, schedule as Schedule & { schedule_id: string })
         .catch((e) => handleWebsocketError(e, this, this.hass))
         .then(() => {
           this.closeDialog();
@@ -249,6 +257,28 @@ export class DialogSchedulerEditor extends LitElement {
           this.closeDialog();
         });
     }
+  }
+
+  private _askEnableSchedule(ev: Event): Promise<boolean> {
+    return new Promise((resolve) => {
+      const params: GenericDialogParams = {
+        title: localize('ui.dialog.enable_schedule.title', this.hass),
+        description: localize('ui.dialog.enable_schedule.description', this.hass),
+        primaryButtonLabel: hassLocalize('ui.common.yes', this.hass),
+        secondaryButtonLabel: hassLocalize('ui.common.no', this.hass),
+        cancel: () => {
+          resolve(false);
+        },
+        confirm: () => {
+          resolve(true);
+        },
+      };
+      fireEvent(ev.target as HTMLElement, 'show-dialog', {
+        dialogTag: 'scheduler-generic-dialog',
+        dialogImport: () => import('./generic-dialog'),
+        dialogParams: params,
+      });
+    });
   }
 
   private async _handleDeleteClick(ev: Event) {
@@ -269,7 +299,10 @@ export class DialogSchedulerEditor extends LitElement {
       });
     }).then((res) => {
       if (!res) return;
-      deleteSchedule(this.hass, this._params!.editItem!)
+      (this.schedule.group
+        ? deleteScheduleGroup(this.hass, this.schedule)
+        : deleteSchedule(this.hass, this._params!.editItem!)
+      )
         .catch((e) => handleWebsocketError(e, this, this.hass))
         .then(() => {
           this.closeDialog();

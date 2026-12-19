@@ -7,6 +7,7 @@ import { localize } from '../../localize/localize';
 import { capitalizeFirstLetter } from '../../lib/capitalize_first_letter';
 import { formatWeekdayDisplay } from '../days';
 import { computeEntityDisplay } from './compute_entity_display';
+import { combinedWeekdays } from '../schedule/schedule_groups';
 
 export const computeScheduleDisplay = (
   schedule: Schedule,
@@ -20,7 +21,7 @@ export const computeScheduleDisplay = (
         const action = schedule.entries[0].slots[schedule.next_entries[0] || 0].actions[0];
         return capitalizeFirstLetter(formatActionDisplay(action, hass, customize));
       case DisplayItem.Days:
-        return capitalizeFirstLetter(formatWeekdayDisplay(schedule.entries[0].weekdays, 'long', hass));
+        return capitalizeFirstLetter(formatWeekdayDisplay(combinedWeekdays(schedule.entries), 'long', hass));
       case DisplayItem.Name:
         return capitalizeFirstLetter(schedule.name || '');
       case DisplayItem.AdditionalTasks:

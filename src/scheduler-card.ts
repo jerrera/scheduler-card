@@ -4,7 +4,15 @@ import { customElement, property, state } from 'lit/decorators';
 import { SchedulerDialogParams } from './dialogs/dialog-scheduler-editor';
 import { fetchItems } from './data/store/fetch_items';
 import { UnsubscribeFunc } from 'home-assistant-js-websocket';
-import { CardConfig, CustomConfig, EditorMode, Schedule, SchedulerEventData, ScheduleStorageEntry } from './types';
+import {
+  CardConfig,
+  CustomConfig,
+  EditorMode,
+  Schedule,
+  SchedulerEventData,
+  ScheduleStorageEntry,
+  TWeekday,
+} from './types';
 import { parseTimeBar } from './data/time/parse_time_bar';
 import { HomeAssistant } from './lib/types';
 import { CARD_VERSION, defaultSingleTimerConfig, defaultTimeSchemeConfig } from './const';
@@ -22,6 +30,7 @@ import './scheduler-card-editor';
 import './dialogs/dialog-scheduler-editor';
 import './components/scheduler-item-row';
 import { entityIncludedByConfig } from './data/actions/entity_included_by_config';
+import { expandWeekdays, isGroupTag, mergeScheduleGroups, scheduleEntityIds } from './data/schedule/schedule_groups';
 
 @customElement('scheduler-card')
 export class SchedulerCard extends LitElement {
@@ -37,6 +46,7 @@ export class SchedulerCard extends LitElement {
   connectionError = false;
 
   private __unsubs?: Array<UnsubscribeFunc | Promise<UnsubscribeFunc>>;
+  private __reloadTimer?: ReturnType<typeof setTimeout>;
 
   async setConfig(userConfig: CardConfig) {
     userConfig = validateConfig(userConfig);
@@ -127,8 +137,10 @@ export class SchedulerCard extends LitElement {
 
     //only reload card if a schedule entity has changed
     if (oldHass && changedProps.size == 1 && this.schedules) {
-      return Object.values(this.schedules).some(
-        (e) => JSON.stringify(oldHass.states[e.entity_id!]) !== JSON.stringify(this.hass!.states[e.entity_id!])
+      return Object.values(this.schedules).some((e) =>
+        scheduleEntityIds(e).some(
+          (entityId) => JSON.stringify(oldHass.states[entityId]) !== JSON.stringify(this.hass!.states[entityId])
+        )
       );
     }
 
@@ -140,9 +152,9 @@ export class SchedulerCard extends LitElement {
     let includedItems = items.filter((e) => isIncludedSchedule(e, this._config));
     let excludedItems = items.filter((e) => !isIncludedSchedule(e, this._config));
 
-    const headerToggleState = this.showDiscovered
-      ? items.some((el) => ['on', 'triggered'].includes(this.hass!.states[el.entity_id]?.state || ''))
-      : includedItems.some((el) => ['on', 'triggered'].includes(this.hass!.states[el.entity_id]?.state || ''));
+    const isActive = (el: ScheduleStorageEntry) =>
+      scheduleEntityIds(el).some((entityId) => ['on', 'triggered'].includes(this.hass!.states[entityId]?.state || ''));
+    const headerToggleState = this.showDiscovered ? items.some(isActive) : includedItems.some(isActive);
 
     return html`
       <ha-card>
@@ -265,7 +277,7 @@ export class SchedulerCard extends LitElement {
   private async loadSchedules(): Promise<void> {
     fetchItems(this.hass!)
       .then((res) => {
-        this.schedules = sortSchedules(res, this._config, this.hass);
+        this.schedules = sortSchedules(mergeScheduleGroups(res), this._config, this.hass);
       })
       .catch((_e) => {
         this.schedules = [];
@@ -301,12 +313,24 @@ export class SchedulerCard extends LitElement {
   }
 
   private async handleScheduleItemUpdated(ev: SchedulerEventData): Promise<void> {
+    const isGroupMember = (this.schedules || []).some(
+      (e) => e.group && e.group.members.some((m) => m.schedule_id == ev.schedule_id)
+    );
+    if (isGroupMember) {
+      this.reloadSchedulesDebounced();
+      return;
+    }
     //only update single schedule
     if (ev.event == 'scheduler_item_removed') {
       this.schedules = (this.schedules || []).filter((e) => e.schedule_id !== ev.schedule_id);
       return;
     }
     fetchScheduleItem(this.hass!, ev.schedule_id).then((schedule) => {
+      if (schedule && schedule.tags?.some(isGroupTag)) {
+        // schedule belongs to a group: reload the full list so that it gets merged
+        this.reloadSchedulesDebounced();
+        return;
+      }
       const oldScheduleIdx = this.schedules!.findIndex((e) => e.schedule_id == ev.schedule_id);
       const oldSchedule = oldScheduleIdx >= 0 ? this.schedules![oldScheduleIdx] : null;
       let schedules = [...(this.schedules || [])];
@@ -333,11 +357,30 @@ export class SchedulerCard extends LitElement {
     });
   }
 
+  private reloadSchedulesDebounced() {
+    // saving a group fires an event per backend schedule, reload the list only once
+    if (this.__reloadTimer) clearTimeout(this.__reloadTimer);
+    this.__reloadTimer = setTimeout(() => {
+      this.__reloadTimer = undefined;
+      this.loadSchedules();
+    }, 250);
+  }
+
   private _handleEditClick(ev: Event, item: Schedule) {
     if (!this.schedules) return;
 
+    // link every entry to its backend schedule, order day groups by their first day
+    const weekdayOrder = expandWeekdays([TWeekday.Daily]);
+    const firstDay = (weekdays: TWeekday[]) => {
+      const days = expandWeekdays(weekdays);
+      return days.length ? weekdayOrder.indexOf(days[0]) : 7;
+    };
+    const entries = item.group
+      ? [...item.entries].sort((a, b) => firstDay(a.weekdays) - firstDay(b.weekdays))
+      : item.entries.map((e) => ({ ...e, schedule_id: item.schedule_id }));
+
     const params: SchedulerDialogParams = {
-      schedule: parseTimeBar(item, this.hass),
+      schedule: parseTimeBar(JSON.parse(JSON.stringify({ ...item, entries: entries })), this.hass),
       cardConfig: this._config,
       editItem: item.schedule_id!,
     };
@@ -375,7 +418,7 @@ export class SchedulerCard extends LitElement {
       (el) => this.showDiscovered || isIncludedSchedule(el, this._config)
     );
     items.forEach((el) => {
-      this.hass!.callService('switch', checked ? 'turn_on' : 'turn_off', { entity_id: el.entity_id });
+      this.hass!.callService('switch', checked ? 'turn_on' : 'turn_off', { entity_id: scheduleEntityIds(el) });
     });
   }
 

@@ -139,11 +139,14 @@
         "select_timeslot": "Choisir d'abord une plage horaire",
         "toggle_single_mode": "Vers mode simple",
         "toggle_scheme_mode": "Vers mode schéma",
+        "add_days_group": "Ajouter un planning différent pour d'autres jours",
+        "remove_days_group": "Supprimer le planning de ces jours",
         "validation_errors": {
           "overlapping_time": "Certaines plages horaires se chevauchent",
           "missing_target_entity": "Certaines actions n'ont pas d'entité sélectionnée",
           "missing_service_parameter": "Certaines actions ne sont pas totalement configurées",
-          "missing_action": "Le planning n'a aucune action définie"
+          "missing_action": "Le planning n'a aucune action définie",
+          "overlapping_days": "Un même jour est utilisé dans plusieurs groupes de jours"
         }
       },
       "options": {
